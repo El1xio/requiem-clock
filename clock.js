@@ -38,6 +38,11 @@ Hooks.once("init", () => {
   });
 });
 
+// Le style s’applique et s’enregistre dès la sélection, sans « Enregistrer les modifications ».
+Hooks.on("renderSettingsConfig", (app, html) => {
+  html.querySelector(`[name="${MODULE_ID}.style"]`)?.addEventListener("change", e => game.settings.set(MODULE_ID, "style", e.target.value));
+});
+
 Hooks.once("ready", () => {
   const host = document.createElement("requiem-clock");
   document.body.append(host);
