@@ -1,7 +1,7 @@
 {
   "id": "requiem-clock",
   "title": "Requiem — L’Horloge des Damnés",
-  "description": "Un cadran gothique en quatre phases pour Vampire, synchronisé avec le temps du monde.",
+  "description": "Un cadran gothique pour Vampire, divisé en 1 à 12 parties de jour et de nuit, synchronisé avec le temps du monde.",
   "version": "1.4.0",
   "authors": [
     {

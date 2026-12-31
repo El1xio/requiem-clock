@@ -1,6 +1,26 @@
+import { formatTime } from "./parts.js";
+
 const repeat = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join("");
 
 export const DEFAULT_STYLE = "requiem";
+
+function sectorPath(r, { from, span }) {
+  if (span >= 360) return `M200 ${200 - r}A${r} ${r} 0 1 1 199.99 ${200 - r}Z`;
+  const point = deg => {
+    const a = (deg - 90) * Math.PI / 180;
+    return `${(200 + Math.cos(a) * r).toFixed(2)} ${(200 + Math.sin(a) * r).toFixed(2)}`;
+  };
+  return `M200 200L${point(from)}A${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${point(from + span)}Z`;
+}
+
+/** Secteurs des parties : colors = 3 teintes de nuit puis le jour ; draw(p) dessine l'astre et le numéro en haut du cadran. */
+function renderParts(parts, r, colors, opacity, dayOpacity, draw) {
+  return parts.map(p => `<g class="part" data-i="${p.i}">
+    <title>${p.name} · ${p.numeral} · ${formatTime(p.start)} — ${formatTime(p.end)}</title>
+    <path d="${sectorPath(r, p)}" fill="${colors[p.tone]}" fill-opacity="${p.isDay ? dayOpacity : opacity}"/>
+    <g transform="rotate(${p.mid} 200 200)">${draw(p)}</g>
+  </g>`).join("");
+}
 
 function renderGear(cx, cy, rOuter, rInner, teeth, fill, stroke = "#1e1610") {
   const step = (Math.PI * 2) / teeth;
@@ -31,7 +51,7 @@ function renderGear(cx, cy, rOuter, rInner, teeth, fill, stroke = "#1e1610") {
   </g>`;
 }
 
-function buildHorlogerieSvg(s) {
+function buildHorlogerieSvg(s, parts) {
   return `
 <defs>
 <linearGradient id="metal" x2="85%" y2="100%">
@@ -74,29 +94,23 @@ ${s.metal.map((c, i) => `<stop offset="${i / (s.metal.length - 1)}" stop-color="
 
 <g id="wheel">
   <!-- Day & Night Skeleton Arcs -->
-  <path d="M40 200A160 160 0 0 0 360 200Z" fill="#e6b35c" fill-opacity=".14"/>
-  ${["#9e233b", "#2a4173", "#6d3b75"].map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-    <path d="M200 200L120 61.4A160 160 0 0 1 280 61.4Z" fill="${color}" fill-opacity=".22"/>
-    <circle cx="200" cy="70" r="17" fill="#121014" stroke="url(#metal)" stroke-width="2"/>
+  ${renderParts(parts, 160, ["#9e233b", "#2a4173", "#6d3b75", "#e6b35c"], .22, .14, p => `
+    ${p.isDay ? `<g transform="translate(200 70) scale(.85)">
+      <circle r="21" fill="#141010" stroke="url(#metal)" stroke-width="2"/>
+      ${repeat(16, i => `<path transform="rotate(${i * 22.5})" d="M-2 -11L0 -19L2 -11Z" fill="url(#metal)"/>`)}
+      <circle r="10" fill="url(#moon)" stroke="#402b18" stroke-width="1"/>
+    </g>` : `<circle cx="200" cy="70" r="17" fill="#121014" stroke="url(#metal)" stroke-width="2"/>
     <g stroke="#2b1e16" stroke-width=".9" fill="url(#moon)">
-      ${i === 1 ? `<circle cx="200" cy="70" r="12"/>` : `<path transform="translate(200 70) scale(${1 - i} 1)" d="M4 -12A12 12 0 1 0 4 12A13 13 0 0 1 4 -12"/>`}
-    </g>
-    <text x="200" y="102" fill="#f7e3b2" font-family="Georgia,serif" font-size="14" stroke="#140e0a" stroke-width="2" paint-order="stroke" text-anchor="middle">${"I".repeat(i + 1)}</text>
-  </g>`).join("")}
-
-  <!-- Sun Medallion at Bottom -->
-  <g transform="translate(200 326)">
-    <circle r="21" fill="#141010" stroke="url(#metal)" stroke-width="2"/>
-    ${repeat(16, i => `<path transform="rotate(${i * 22.5})" d="M-2 -11L0 -19L2 -11Z" fill="url(#metal)"/>`)}
-    <circle r="10" fill="url(#moon)" stroke="#402b18" stroke-width="1"/>
-  </g>
+      ${p.moon ? `<path transform="translate(200 70) scale(${p.moon} 1)" d="M4 -12A12 12 0 1 0 4 12A13 13 0 0 1 4 -12"/>` : `<circle cx="200" cy="70" r="12"/>`}
+    </g>`}
+    <text x="200" y="100" fill="#f7e3b2" font-family="Georgia,serif" font-size="14" stroke="#140e0a" stroke-width="2" paint-order="stroke" text-anchor="middle">${p.numeral}</text>`)}
 
   <!-- Gear-Tooth Chapter Ring -->
   <circle cx="200" cy="200" r="160" fill="none" stroke="#181312" stroke-width="14"/>
   <circle cx="200" cy="200" r="153" fill="none" stroke="url(#metal)" stroke-width="2.2"/>
   <circle cx="200" cy="200" r="167" fill="none" stroke="url(#metal)" stroke-width="2.4"/>
   ${repeat(60, i => `<path transform="rotate(${i * 6} 200 200)" stroke="${i % 5 ? "#c7ab7c" : "#fff1cc"}" stroke-width="${i % 5 ? 1 : 2.5}" d="M200 34v${i % 5 ? 5 : 11}"/>`)}
-  ${[90, 30, 330, 270].map(a => `<g transform="rotate(${a} 200 200)">
+  ${parts.map(({ from: a }) => `<g transform="rotate(${a} 200 200)">
     <path d="M198 46H202L201 104H199Z" fill="url(#metal)" stroke="#241810" stroke-width=".8"/>
     <circle cx="200" cy="70" r="4.5" fill="url(#ruby)" stroke="url(#metal)" stroke-width="1.2"/>
   </g>`).join("")}
@@ -115,7 +129,7 @@ ${repeat(12, i => `<circle transform="rotate(${i * 30} 200 200)" cx="200" cy="10
 `;
 }
 
-function buildGrimoireSvg(s) {
+function buildGrimoireSvg(s, parts) {
   return `
 <defs>
 <radialGradient id="parchment" cx=".45" cy=".4" r=".65">
@@ -135,36 +149,30 @@ function buildGrimoireSvg(s) {
 
 <g id="wheel">
   <!-- Subtle Ink-Wash Day & Night Halves -->
-  <path d="M24 200A176 176 0 0 0 376 200Z" fill="#c78a32" fill-opacity=".14"/>
-  ${["#8c1d2c", "#262b4a", "#5c2b59"].map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-    <path d="M200 200L112 47.6A176 176 0 0 1 288 47.6Z" fill="${color}" fill-opacity=".16"/>
-    <!-- Woodcut Stars -->
+  ${renderParts(parts, 176, ["#8c1d2c", "#262b4a", "#5c2b59", "#c78a32"], .16, .14, p => `
+    ${p.isDay ? `<g transform="translate(200 62) scale(.6)" stroke="#2b170c" stroke-width="1.2">
+      ${repeat(16, i => `<path transform="rotate(${i * 22.5})" d="${i % 2 ? "M-2.2 -13Q2 -21 -1 -28Q4 -20 2.2 -13Z" : "M-2.4 -13L0 -30L2.4 -13Z"}" fill="${i % 2 ? "#8c1d2c" : "#2b170c"}"/>`)}
+      <circle r="14" fill="#f2deb0"/>
+      <circle r="10" fill="none" stroke="#69452a" stroke-width=".8" stroke-dasharray="2 2"/>
+    </g>` : `<!-- Woodcut Stars -->
     <g fill="#2e1b10" opacity=".75">
-      ${repeat(9, j => `<path transform="translate(${156 + (j * 41) % 88} ${52 + (j * 23) % 34}) scale(${0.42 + (j % 3) * 0.14})" d="M0 -4L1 -1L4 0L1 1L0 4L-1 1L-4 0L-1 -1Z"/>`)}
+      ${renderStars(p, 9, j => 52 + (j * 23) % 34, j => 0.42 + (j % 3) * 0.14)}
     </g>
     <!-- Inked Woodcut Moons -->
     <g stroke="#24140c" stroke-width="1.6" fill="#f7edd6">
-      ${i === 1
-        ? `<circle cx="200" cy="62" r="14"/><path d="M192 56Q200 62 208 56M191 66Q200 71 209 66" fill="none" stroke="#6b4a33" stroke-width=".9"/>`
-        : `<path transform="translate(200 62) scale(${1 - i} 1)" d="M5 -14A15 15 0 1 0 5 14A16 16 0 0 1 5 -14" fill="#2b1910"/>`}
-    </g>
-    <text x="200" y="95" fill="#24130b" font-family="Georgia,serif" font-weight="bold" font-size="16" text-anchor="middle">${"I".repeat(i + 1)}</text>
-  </g>`).join("")}
+      ${p.moon
+        ? `<path transform="translate(200 62) scale(${p.moon} 1)" d="M5 -14A15 15 0 1 0 5 14A16 16 0 0 1 5 -14" fill="#2b1910"/>`
+        : `<circle cx="200" cy="62" r="14"/><path d="M192 56Q200 62 208 56M191 66Q200 71 209 66" fill="none" stroke="#6b4a33" stroke-width=".9"/>`}
+    </g>`}
+    <text x="200" y="95" fill="#24130b" font-family="Georgia,serif" font-weight="bold" font-size="16" text-anchor="middle">${p.numeral}</text>`)}
 
   <!-- Alchemical 12-Point Geometric Web -->
   <g stroke="#4a2e1d" stroke-width=".9" fill="none" opacity=".45">
     ${repeat(3, i => `<polygon transform="rotate(${i * 30} 200 200)" points="200,28 349,114 349,286 200,372 51,286 51,114"/>`)}
   </g>
 
-  <!-- Woodcut Sun at Bottom -->
-  <g transform="translate(200 334)" stroke="#2b170c" stroke-width="1.2">
-    ${repeat(16, i => `<path transform="rotate(${i * 22.5})" d="${i % 2 ? "M-2.2 -13Q2 -21 -1 -28Q4 -20 2.2 -13Z" : "M-2.4 -13L0 -30L2.4 -13Z"}" fill="${i % 2 ? "#8c1d2c" : "#2b170c"}"/>`)}
-    <circle r="14" fill="#f2deb0"/>
-    <circle r="10" fill="none" stroke="#69452a" stroke-width=".8" stroke-dasharray="2 2"/>
-  </g>
-
   <!-- Hand-Inked Sector Lines -->
-  ${[90, 30, 330, 270].map(a => `<g transform="rotate(${a} 200 200)" stroke="#2b170c" fill="#8c1d2c">
+  ${parts.map(({ from: a }) => `<g transform="rotate(${a} 200 200)" stroke="#2b170c" fill="#8c1d2c">
     <line x1="200" y1="24" x2="200" y2="104" stroke-width="1.8"/>
     <path d="M200 44L205 58L200 72L195 58Z" stroke-width="1.1"/>
   </g>`).join("")}
@@ -190,7 +198,7 @@ function buildGrimoireSvg(s) {
 `;
 }
 
-function buildManoirSvg(s) {
+function buildManoirSvg(s, parts) {
   return `
 <defs>
 <linearGradient id="wood" x1="0" y1="0" x2="100%" y2="100%">
@@ -237,21 +245,17 @@ ${["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"].map
 <!-- Recessed Celestial Phase Wheel -->
 <circle cx="200" cy="200" r="121" fill="#131929" stroke="url(#metal)" stroke-width="3.5"/>
 <g id="wheel">
-  <path d="M82 200A118 118 0 0 0 318 200Z" fill="#d9a44e" fill-opacity=".22"/>
-  ${["#96243b", "#203363", "#69356e"].map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-    <path d="M200 200L141 97.8A118 118 0 0 1 259 97.8Z" fill="${color}" fill-opacity=".35"/>
-    <g fill="#f7e2a8">
-      ${repeat(6, j => `<circle cx="${174 + (j * 23) % 52}" cy="${94 + (j * 13) % 18}" r="${0.9 + (j % 2) * 0.7}"/>`)}
-    </g>
-    <g stroke="#1b1410" stroke-width=".8" fill="url(#moon)">
-      ${i === 1 ? `<circle cx="200" cy="100" r="10"/>` : `<path transform="translate(200 100) scale(${1 - i} 1)" d="M4 -10A10 10 0 1 0 4 10A11 11 0 0 1 4 -10"/>`}
-    </g>
-  </g>`).join("")}
-  <g transform="translate(200 299)" fill="url(#metal)">
-    ${repeat(12, i => `<path transform="rotate(${i * 30})" d="M-2 -8L0 -15L2 -8Z"/>`)}
-    <circle r="8" fill="url(#moon)"/>
-  </g>
-  ${[90, 30, 330, 270].map(a => `<line transform="rotate(${a} 200 200)" x1="200" y1="82" x2="200" y2="116" stroke="url(#metal)" stroke-width="2"/>`).join("")}
+  ${renderParts(parts, 118, ["#96243b", "#203363", "#69356e", "#d9a44e"], .35, .22, p => `
+    <g transform="translate(188 99)">${p.isDay
+      ? `<g fill="url(#metal)" transform="scale(.7)">
+        ${repeat(12, i => `<path transform="rotate(${i * 30})" d="M-2 -8L0 -15L2 -8Z"/>`)}
+        <circle r="8" fill="url(#moon)"/>
+      </g>`
+      : `<g stroke="#1b1410" stroke-width=".8" fill="url(#moon)" transform="scale(.8)">
+        ${p.moon ? `<path transform="scale(${p.moon} 1)" d="M4 -10A10 10 0 1 0 4 10A11 11 0 0 1 4 -10"/>` : `<circle r="10"/>`}
+      </g>`}</g>
+    <text x="211" y="103" fill="#fbf0d2" font-family="Georgia,serif" font-weight="bold" font-size="11" text-anchor="middle">${p.numeral}</text>`)}
+  ${parts.map(({ from: a }) => `<line transform="rotate(${a} 200 200)" x1="200" y1="82" x2="200" y2="116" stroke="url(#metal)" stroke-width="2"/>`).join("")}
 </g>
 
 <!-- Center Ivory Enamel Medallion -->
@@ -266,7 +270,7 @@ ${["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"].map
 `;
 }
 
-function buildBoussoleSvg(s) {
+function buildBoussoleSvg(s, parts) {
   const oct = (r) => repeat(8, i => {
     const a = ((i * 45 + 22.5) * Math.PI) / 180;
     return `${(200 + Math.cos(a) * r).toFixed(1)},${(200 + Math.sin(a) * r).toFixed(1)} `;
@@ -302,15 +306,6 @@ ${repeat(8, i => {
 <g id="wheel">
   <!-- Compass Rose Base Circle -->
   <circle cx="200" cy="200" r="166" fill="#121116" stroke="url(#metal)" stroke-width="3"/>
-  <path d="M36 200A164 164 0 0 0 364 200Z" fill="#d49a4c" fill-opacity=".14"/>
-  ${["#9e172a", "#263659", "#692c5e"].map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-    <path d="M200 200L118 58A164 164 0 0 1 282 58Z" fill="${color}" fill-opacity=".26"/>
-    <g stroke="#1c1412" stroke-width="1" fill="url(#moon)">
-      ${i === 1 ? `<circle cx="200" cy="64" r="13"/>` : `<path transform="translate(200 64) scale(${1 - i} 1)" d="M5 -13A14 14 0 1 0 5 13A15 15 0 0 1 5 -13"/>`}
-    </g>
-    <text x="200" y="95" fill="#edd7b2" font-family="Georgia,serif" font-size="15" stroke="#100d10" stroke-width="2" paint-order="stroke" text-anchor="middle">${"I".repeat(i + 1)}</text>
-  </g>`).join("")}
-
   <!-- 16-Point Compass Rose Needles -->
   ${repeat(16, i => {
     const major = i % 2 === 0;
@@ -322,11 +317,15 @@ ${repeat(8, i => {
     </g>`;
   })}
 
-  <!-- Sun Emblem at South -->
-  <g transform="translate(200 330)" fill="url(#metal)" stroke="#1f1410" stroke-width=".8">
-    ${repeat(12, i => `<path transform="rotate(${i * 30})" d="M-3 -12L0 -26L3 -12Z"/>`)}
-    <circle r="13"/><circle r="9" fill="url(#moon)"/>
-  </g>
+  ${renderParts(parts, 164, ["#9e172a", "#263659", "#692c5e", "#d49a4c"], .26, .14, p => `
+    ${p.isDay ? `<g transform="translate(200 64) scale(.65)" fill="url(#metal)" stroke="#1f1410" stroke-width=".8">
+      ${repeat(12, i => `<path transform="rotate(${i * 30})" d="M-3 -12L0 -26L3 -12Z"/>`)}
+      <circle r="13"/><circle r="9" fill="url(#moon)"/>
+    </g>` : `<g stroke="#1c1412" stroke-width="1" fill="url(#moon)">
+      ${p.moon ? `<path transform="translate(200 64) scale(${p.moon} 1)" d="M5 -13A14 14 0 1 0 5 13A15 15 0 0 1 5 -13"/>` : `<circle cx="200" cy="64" r="13"/>`}
+    </g>`}
+    <text x="200" y="91" fill="#edd7b2" font-family="Georgia,serif" font-size="15" stroke="#100d10" stroke-width="3" paint-order="stroke" text-anchor="middle">${p.numeral}</text>`)}
+  ${parts.map(({ from: a }) => `<line transform="rotate(${a} 200 200)" x1="200" y1="34" x2="200" y2="96" stroke="#d92b3f" stroke-width="2.4"/>`).join("")}
 
   <!-- Degree Ticks -->
   ${repeat(72, i => `<path transform="rotate(${i * 5} 200 200)" stroke="${i % 9 ? "#b59d7e" : "#d92b3f"}" stroke-width="${i % 3 ? 1 : 2.4}" d="M200 34v${i % 3 ? 5 : 11}"/>`)}
@@ -344,7 +343,7 @@ ${repeat(8, i => {
 `;
 }
 
-function buildEstampeSvg(s) {
+function buildEstampeSvg(s, parts) {
   return `
 <defs>
 <radialGradient id="core">
@@ -368,31 +367,20 @@ function buildEstampeSvg(s) {
       fill="none" stroke="#c92020" stroke-width="2.2" stroke-linecap="round" opacity=".85"/>
 
 <g id="wheel">
-  <!-- Day Wash (Warm Gold Ink) -->
-  <path d="M28 200A172 172 0 0 0 372 200Z" fill="#d9a752" fill-opacity=".14"/>
-
-  <!-- 3 Night Sectors with Woodblock Ink Clouds -->
-  ${["#b81d24", "#232a3d", "#5c2238"].map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-    <path d="M200 200L114 51A172 172 0 0 1 286 51Z" fill="${color}" fill-opacity=".22"/>
-    <!-- Stylized Sumi Clouds -->
-    <path d="M158 78 Q170 68 182 78 Q194 72 204 80 Q218 70 232 80" fill="none" stroke="#ebe2cf" stroke-width="1.6" stroke-linecap="round" opacity=".35"/>
-    <g>
-      ${i === 1
-        ? `<circle cx="200" cy="59" r="17" fill="url(#bloodmoon)"/>`
-        : `<path transform="translate(200 59) scale(${1 - i} 1)" d="M6 -15A16 16 0 1 0 6 15A17 17 0 0 1 6 -15" fill="url(#moon)"/>`}
-    </g>
-    <text x="200" y="96" fill="#f5ecd8" font-family="Georgia,serif" font-size="15" text-anchor="middle" opacity=".92">${"I".repeat(i + 1)}</text>
-  </g>`).join("")}
-
-  <!-- Minimalist Japanese Crest (Mon) Sun at Bottom -->
-  <g transform="translate(200 332)">
-    <circle r="21" fill="none" stroke="#d9a752" stroke-width="2"/>
-    ${repeat(8, i => `<path transform="rotate(${i * 45})" d="M-3 -14L0 -27L3 -14Z" fill="#d9a752"/>`)}
-    <circle r="12" fill="url(#bloodmoon)"/>
-  </g>
+  <!-- Parts with Woodblock Ink Clouds -->
+  ${renderParts(parts, 172, ["#b81d24", "#232a3d", "#5c2238", "#d9a752"], .22, .14, p => `
+    ${p.isDay ? `<g transform="translate(200 59) scale(.65)">
+      <circle r="21" fill="none" stroke="#d9a752" stroke-width="2"/>
+      ${repeat(8, i => `<path transform="rotate(${i * 45})" d="M-3 -14L0 -27L3 -14Z" fill="#d9a752"/>`)}
+      <circle r="12" fill="url(#bloodmoon)"/>
+    </g>` : `${p.span < 40 ? "" : `<path d="M158 78 Q170 68 182 78 Q194 72 204 80 Q218 70 232 80" fill="none" stroke="#ebe2cf" stroke-width="1.6" stroke-linecap="round" opacity=".35"/>`}
+    ${p.moon
+      ? `<path transform="translate(200 59) scale(${p.moon} 1)" d="M6 -15A16 16 0 1 0 6 15A17 17 0 0 1 6 -15" fill="url(#moon)"/>`
+      : `<circle cx="200" cy="59" r="17" fill="url(#bloodmoon)"/>`}`}
+    <text x="200" y="94" fill="#f5ecd8" font-family="Georgia,serif" font-size="15" text-anchor="middle" opacity=".92">${p.numeral}</text>`)}
 
   <!-- Minimalist Crimson & Cream Dividers -->
-  ${[90, 30, 330, 270].map(a => `<g transform="rotate(${a} 200 200)">
+  ${parts.map(({ from: a }) => `<g transform="rotate(${a} 200 200)">
     <line x1="200" y1="28" x2="200" y2="104" stroke="#ebe2cf" stroke-width="1.4" opacity=".65"/>
     <circle cx="200" cy="64" r="3.2" fill="#c92020"/>
   </g>`).join("")}
@@ -414,7 +402,7 @@ function buildEstampeSvg(s) {
 `;
 }
 
-function buildTerminalSvg(s) {
+function buildTerminalSvg(s, parts) {
   return `
 <defs>
 <linearGradient id="glass" x1="0" y1="0" x2="0" y2="100%">
@@ -443,31 +431,23 @@ function buildTerminalSvg(s) {
   ${repeat(7, i => `<line x1="${56 + i * 48}" y1="56" x2="${56 + i * 48}" y2="344"/>`)}
 </g>
 
-<!-- Live 4-Phase Status Bar at Top -->
-<g class="hud-phases" font-family='"Segoe UI",system-ui,sans-serif' font-size="10.5" font-weight="600" text-anchor="middle">
-  <g class="phase-seg phase-0">
-    <rect x="44" y="62" width="74" height="24" rx="3" fill="#181f2e" stroke="#364663" stroke-width="1.2"/>
-    <text x="81" y="78" fill="#8fa3bf">I · CRÉP.</text>
-  </g>
-  <g class="phase-seg phase-1">
-    <rect x="124" y="62" width="74" height="24" rx="3" fill="#181f2e" stroke="#364663" stroke-width="1.2"/>
-    <text x="161" y="78" fill="#8fa3bf">II · NUIT</text>
-  </g>
-  <g class="phase-seg phase-2">
-    <rect x="204" y="62" width="74" height="24" rx="3" fill="#181f2e" stroke="#364663" stroke-width="1.2"/>
-    <text x="241" y="78" fill="#8fa3bf">III · AUBE</text>
-  </g>
-  <g class="phase-seg phase-3">
-    <rect x="284" y="62" width="74" height="24" rx="3" fill="#181f2e" stroke="#364663" stroke-width="1.2"/>
-    <text x="321" y="78" fill="#8fa3bf">JOUR</text>
-  </g>
+<!-- Live Status Bar at Top -->
+<g class="hud-phases" font-family='"Segoe UI",system-ui,sans-serif' font-size="${parts.length > 8 ? 8.5 : 10.5}" font-weight="600" text-anchor="middle">
+  ${parts.map(p => {
+    const step = 318 / parts.length, x = 42 + p.i * step;
+    return `<g class="part tone-${p.tone}" data-i="${p.i}">
+    <title>${p.name} · ${p.numeral} · ${formatTime(p.start)} — ${formatTime(p.end)}</title>
+    <rect x="${(x + 2).toFixed(1)}" y="62" width="${(step - 4).toFixed(1)}" height="24" rx="3" fill="#181f2e" stroke="#364663" stroke-width="1.2"/>
+    <text x="${(x + step / 2).toFixed(1)}" y="78" fill="#8fa3bf">${p.numeral}${parts.length <= 4 ? " · " + p.name.toUpperCase() : ""}</text>
+  </g>`;
+  }).join("")}
 </g>
 
 <!-- Rotating Orbital Telemetry Ring -->
 <g id="wheel">
   <circle cx="200" cy="200" r="118" fill="none" stroke="#05d9e8" stroke-width="1.2" stroke-dasharray="28 12 6 12" opacity=".45"/>
   <circle cx="200" cy="200" r="108" fill="none" stroke="#ff2a6d" stroke-width="1.4" stroke-dasharray="14 26" opacity=".55"/>
-  ${[90, 30, 330, 270].map(a => `<g transform="rotate(${a} 200 200)">
+  ${parts.map(({ from: a }) => `<g transform="rotate(${a} 200 200)">
     <line x1="200" y1="80" x2="200" y2="94" stroke="#05d9e8" stroke-width="2.2"/>
   </g>`).join("")}
   <!-- Orbital Marker Pip -->
@@ -582,7 +562,7 @@ export const STYLES = {
       strong{font-size:8.2cqw;font-weight:bold}
       nav button{width:8.6cqw;height:8.6cqw;font-size:6.2cqw}
       :host(.mini) section{width:44%}
-      :host(.mini) section span{font-size:10px}
+      :host(.mini) section span{font-size:8px}
       :host(.mini) strong{font-size:17px}
     `
   },
@@ -649,14 +629,14 @@ export const STYLES = {
       section span{text-transform:uppercase;letter-spacing:.12em;font-size:3.6cqw;color:#7ee8f2}
       strong{font-weight:600;letter-spacing:.05em;text-shadow:0 0 12px #05d9e866}
       footer{box-shadow:0 0 12px #05d9e833,0 3px 8px #000b;letter-spacing:.08em}
-      :host([data-phase="0"]) .phase-0 rect{fill:#471226;stroke:#ff2a6d;stroke-width:1.8}
-      :host([data-phase="0"]) .phase-0 text{fill:#ff9cb8}
-      :host([data-phase="1"]) .phase-1 rect{fill:#0b2f3d;stroke:#05d9e8;stroke-width:1.8}
-      :host([data-phase="1"]) .phase-1 text{fill:#9ef4ff}
-      :host([data-phase="2"]) .phase-2 rect{fill:#2c1742;stroke:#b76bff;stroke-width:1.8}
-      :host([data-phase="2"]) .phase-2 text{fill:#e0bfff}
-      :host([data-phase="3"]) .phase-3 rect{fill:#3d2b0b;stroke:#ffc857;stroke-width:1.8}
-      :host([data-phase="3"]) .phase-3 text{fill:#ffe5a8}
+      .tone-0.active rect{fill:#471226;stroke:#ff2a6d;stroke-width:1.8}
+      .tone-0.active text{fill:#ff9cb8}
+      .tone-1.active rect{fill:#0b2f3d;stroke:#05d9e8;stroke-width:1.8}
+      .tone-1.active text{fill:#9ef4ff}
+      .tone-2.active rect{fill:#2c1742;stroke:#b76bff;stroke-width:1.8}
+      .tone-2.active text{fill:#e0bfff}
+      .tone-3.active rect{fill:#3d2b0b;stroke:#ffc857;stroke-width:1.8}
+      .tone-3.active text{fill:#ffe5a8}
       :host(.mini) .hud-phases{opacity:0}
     `
   },
@@ -970,6 +950,14 @@ function renderOuterOrnament(s) {
   }
 }
 
+/** Étoiles réparties sur la largeur de la partie : count pour 60°. */
+function renderStars({ span }, count, y, scale) {
+  return repeat(Math.max(3, Math.round(count * span / 60)), j => {
+    const deg = (((j * 37 + 5) % 99) / 99 - .5) * span * .85;
+    return `<path transform="rotate(${deg.toFixed(1)} 200 200) translate(200 ${y(j)}) scale(${scale(j)})" d="M0 -4L1 -1L4 0L1 1L0 4L-1 1L-4 0L-1 -1Z"/>`;
+  });
+}
+
 function renderInnerOrnament(s) {
   switch (s.innerOrnament) {
     case "spikes":
@@ -1039,8 +1027,8 @@ function renderPointer(s) {
   }
 }
 
-function renderDividers(s) {
-  return [90, 30, 330, 270].map(a => {
+function renderDividers(s, parts) {
+  return parts.map(({ from: a }) => {
     if (s.divider === "deco") {
       return `<g transform="rotate(${a} 200 200)" fill="url(#metal)" stroke="#141008" stroke-width=".9">
         <path d="M197 24H203L201.5 101H198.5Z"/>
@@ -1070,26 +1058,25 @@ function renderDividers(s) {
 
 function renderSun(s) {
   if (s.eclipseSun) {
-    return `<g transform="translate(200 338)" fill="url(#ruby)" stroke="#38080e" stroke-width=".8">
+    return `<g transform="translate(200 60) scale(.6)" fill="url(#ruby)" stroke="#38080e" stroke-width=".8">
       ${repeat(24, i => `<path transform="rotate(${i * 15})" d="M-2.6 -14L0 -${i % 2 ? 24 : 33}L2.6 -14Z"/>`)}
       <circle r="16" fill="url(#ruby)"/>
       <circle r="12.5" fill="#0d0407" stroke="#ff5e6c" stroke-width="1.2"/>
     </g>`;
   }
-  return `<g transform="translate(200 338)" fill="url(#metal)" stroke="#38251a" stroke-width=".8">
+  return `<g transform="translate(200 60) scale(.6)" fill="url(#metal)" stroke="#38251a" stroke-width=".8">
     ${repeat(24, i => `<path transform="rotate(${i * 15})" d="M-2.6 -14L0 -${i % 2 ? 24 : 32}L2.6 -14Z"/>`)}
     <circle r="16"/>
     <circle r="12" fill="url(#moon)"/>
   </g>`;
 }
 
-export function buildClockSvg(style) {
-  if (typeof style.renderSvg === "function") return style.renderSvg(style);
+export function buildClockSvg(style, parts) {
+  if (typeof style.renderSvg === "function") return style.renderSvg(style, parts);
 
   const s = style;
   const stainedLines = s.stainedGlass
     ? `<g stroke="#140d14" stroke-width="1.6" opacity=".55">
-        ${repeat(12, i => `<path transform="rotate(${i * 30} 200 200)" d="M200 24V104"/>`)}
         <circle cx="200" cy="200" r="142" fill="none"/>
       </g>`
     : "";
@@ -1110,16 +1097,13 @@ ${s.metal.map((c, i) => `<stop offset="${i / (s.metal.length - 1)}" stop-color="
 </radialGradient>
 </defs>
 <g id="wheel">
-<path d="M20 200A180 180 0 0 0 380 200Z" fill="${s.day}" fill-opacity="${s.dayOpacity}"/>
-${s.sectors.map((color, i) => `<g transform="rotate(${i * 60 - 60} 200 200)">
-<path d="M200 200L110 44.115A180 180 0 0 1 290 44.115Z" fill="${color}" fill-opacity="${s.sectorOpacity}"/>
-<g fill="${s.starColor}">${repeat(12, j => `<path transform="translate(${151 + j * 37 % 99} ${48 + j * 23 % 39}) scale(${.35 + j % 3 * .17})" d="M0 -4L1 -1L4 0L1 1L0 4L-1 1L-4 0L-1 -1Z"/>`)}
+${renderParts(parts, 180, [...s.sectors, s.day], s.sectorOpacity, s.dayOpacity, p => `
+${p.isDay ? renderSun(s) : `<g fill="${s.starColor}">${renderStars(p, 12, j => 48 + j * 23 % 39, j => .35 + j % 3 * .17)}</g>
 <g stroke="#312220" stroke-width="1" fill="url(#moon)">
-${i === 1 ? `<circle cx="200" cy="58" r="15"/><g stroke="none" fill="#564639" opacity=".22">${repeat(20, k => `<circle cx="${191 + k * 7 % 18}" cy="${49 + k * 13 % 19}" r="${.6 + k % 4 * .53}"/>`)}</g>` : `<path transform="translate(200 58) scale(${1 - i} 1)" d="M6 -15A16 16 0 1 0 6 15A17 17 0 0 1 6 -15"/>`}
-</g><text x="200" y="91" font-family="${s.font}" font-size="16" stroke="${s.numeralStroke}" stroke-width="2" paint-order="stroke" text-anchor="middle">${"I".repeat(i + 1)}</text></g></g>`).join("")}
+${p.moon ? `<path transform="translate(200 58) scale(${p.moon} 1)" d="M6 -15A16 16 0 1 0 6 15A17 17 0 0 1 6 -15"/>` : `<circle cx="200" cy="58" r="15"/><g stroke="none" fill="#564639" opacity=".22">${repeat(20, k => `<circle cx="${191 + k * 7 % 18}" cy="${49 + k * 13 % 19}" r="${.6 + k % 4 * .53}"/>`)}</g>`}
+</g>`}<text x="200" y="91" fill="${s.starColor}" font-family='${s.font}' font-size="16" stroke="${s.numeralStroke}" stroke-width="2" paint-order="stroke" text-anchor="middle">${p.numeral}</text>`)}
 ${stainedLines}
-${renderSun(s)}
-${renderDividers(s)}
+${renderDividers(s, parts)}
 <circle cx="200" cy="200" r="186" fill="none" stroke="${s.rimBg}" stroke-width="19"/>
 ${[176, 179, 193, 196].map(r => `<circle cx="200" cy="200" r="${r}" fill="none" stroke="url(#metal)" stroke-width="2.6"/>`).join("")}
 ${repeat(96, i => `<path transform="rotate(${i * 3.75} 200 200)" stroke="${s.tickColor}" stroke-width="${i % 4 ? 1 : 2.6}" d="M200 9v${i % 4 ? 5 : 10}"/>`)}
