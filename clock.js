@@ -1,7 +1,9 @@
 import { DEFAULT_STYLE, STYLES, buildClockSvg, buildThemeCss, getStyle } from "./styles.js";
+import { buildParts, formatTime, locate, previousStart } from "./parts.js";
 
 const MODULE_ID = "requiem-clock";
 let applyStyle = null;
+let applyParts = null;
 
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "style", {
@@ -14,6 +16,26 @@ Hooks.once("init", () => {
     default: DEFAULT_STYLE,
     onChange: value => applyStyle?.(value)
   });
+  game.settings.register(MODULE_ID, "total", {
+    name: "Nombre de parties sur 24 h",
+    hint: "De 1 à 12, jour et nuit compris.",
+    scope: "world",
+    config: true,
+    type: Number,
+    range: { min: 1, max: 12, step: 1 },
+    default: 4,
+    onChange: () => applyParts?.()
+  });
+  game.settings.register(MODULE_ID, "day", {
+    name: "Dont parties de jour",
+    hint: "Le reste des parties forme la nuit. Le jour va de 6 h à 18 h et la nuit de 18 h à 6 h. À 0, la nuit couvre les 24 h ; si ce nombre atteint le total, c’est le jour.",
+    scope: "world",
+    config: true,
+    type: Number,
+    range: { min: 0, max: 12, step: 1 },
+    default: 1,
+    onChange: () => applyParts?.()
+  });
 });
 
 Hooks.once("ready", () => {
@@ -21,8 +43,6 @@ Hooks.once("ready", () => {
   document.body.append(host);
   const root = host.attachShadow({ mode: "open" });
   const key = "requiem-clock." + game.world.id + "." + game.user.id;
-  const phases = ["Crépuscule", "Cœur de nuit", "Avant l’aube", "Jour"];
-  const starts = [-6, -2, 2, 6, 18, 22, 26, 30];
 
   root.innerHTML = `
 <style id="base-style">
@@ -42,6 +62,7 @@ main.pulse span{animation:reveal 1.3s ease-out}
 @keyframes reveal{0%{opacity:0;transform:translateY(4px)}42%{opacity:1;color:var(--reveal,white);text-shadow:0 0 10px var(--light);transform:translateY(0)}100%{text-shadow:0 0 0 transparent}}
 button{color:inherit;cursor:pointer;border:1px solid;border-radius:50%;width:32px;height:32px;font-size:22px;line-height:1;padding:0}
 svg{display:block;width:100%;filter:drop-shadow(0 3px 4px #000)}
+.part{opacity:.6}.part.active{opacity:1}
 #wheel{transition:transform .75s cubic-bezier(.22,.72,.24,1);transform-origin:200px 200px}
 @media(prefers-reduced-motion:reduce){#wheel{transition:none}}
 section{position:absolute;text-align:center;width:47%;font-size:4.7cqw}
@@ -59,25 +80,25 @@ nav button{width:10cqw;height:10cqw;font-size:7cqw}
 <style id="theme-style"></style>
 <article><button class="reduce" title="Réduire" aria-label="Réduire">−</button>
 <main><svg viewBox="0 0 400 400" aria-hidden="true"></svg><section aria-live="polite"><span></span><strong></strong>
-${game.user.isGM ? '<nav><button title="Phase précédente · Maj pour −1 h" aria-label="Phase précédente">‹</button><button title="Phase suivante · Maj pour +1 h" aria-label="Phase suivante">›</button></nav>' : ""}
+${game.user.isGM ? '<nav><button title="Partie précédente · Maj pour −1 h" aria-label="Partie précédente">‹</button><button title="Partie suivante · Maj pour +1 h" aria-label="Partie suivante">›</button></nav>' : ""}
 </section></main><footer></footer></article>`;
 
   const $ = s => root.querySelector(s);
-  let angle, last, phase, busy = false;
+  let parts, angle, last, phase, busy = false;
   let currentStyle = getStyle(DEFAULT_STYLE);
 
   applyStyle = id => {
     currentStyle = getStyle(id);
     host.dataset.style = id in STYLES ? id : DEFAULT_STYLE;
     $("#theme-style").textContent = buildThemeCss(currentStyle);
-    $("svg").innerHTML = buildClockSvg(currentStyle);
-    const wheel = $("#wheel");
-    if (wheel && angle !== undefined) {
-      wheel.style.transition = "none";
-      wheel.style.transform = "rotate(" + angle + "deg)";
-      void wheel.offsetWidth;
-      wheel.style.transition = "";
-    }
+    $("svg").innerHTML = buildClockSvg(currentStyle, parts);
+    refresh();
+  };
+
+  applyParts = () => {
+    parts = buildParts(game.settings.get(MODULE_ID, "total"), game.settings.get(MODULE_ID, "day"));
+    phase = undefined;
+    applyStyle(game.settings.get(MODULE_ID, "style"));
   };
 
   function seconds() {
@@ -88,37 +109,37 @@ ${game.user.isGM ? '<nav><button title="Phase précédente · Maj pour −1 h" a
   }
 
   function refresh() {
-    const s = seconds(), h = s / 3600;
-    const i = starts.findLastIndex(t => t <= h);
+    const s = seconds();
+    const { index: next } = locate(parts, s / 60);
+    const part = parts[next];
     const fmt = n => String(Math.floor(n)).padStart(2, "0");
-    $("span").textContent = phases[i % 4];
-    $("strong").textContent = fmt(h) + ":" + fmt(s / 60 % 60);
-    $("footer").textContent = "✦   " + fmt((starts[i] + 24) % 24) + " h  —  " + fmt(starts[i + 1] % 24) + " h   ✦";
+    $("span").textContent = part.name + " · " + (next + 1) + " / " + parts.length;
+    $("strong").textContent = fmt(s / 3600) + ":" + fmt(s / 60 % 60);
+    $("footer").textContent = "✦   " + formatTime(part.start) + "  —  " + formatTime(part.end) + "   ✦";
     const now = game.time.worldTime;
-    const next = i % 4;
-    const target = [60, 0, -60, -180][next];
+    const target = -part.mid;
     if (phase === undefined) angle = target;
     else if (next !== phase) {
       const forward = now >= last;
       const distance = ((target - angle) % 360 + 360) % 360;
       angle += forward ? distance - 360 : distance;
       const dial = $("main");
-      dial.style.setProperty("--light", currentStyle.halos[next]);
+      dial.style.setProperty("--light", currentStyle.halos[part.tone]);
       dial.classList.remove("pulse");
       void dial.offsetWidth;
       dial.classList.add("pulse");
     }
     phase = next;
     last = now;
-    host.dataset.phase = String(next);
+    root.querySelectorAll(".part").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === next));
     const wheel = $("#wheel");
     if (wheel) wheel.style.transform = "rotate(" + angle + "deg)";
   }
 
   root.querySelectorAll("nav button").forEach((b, index) => b.onclick = async e => {
     if (!game.user.isGM || busy) return;
-    const s = seconds(), i = starts.findLastIndex(t => t * 3600 <= s);
-    const delta = e.shiftKey ? (index ? 3600 : -3600) : starts[i + (index ? 1 : -1)] * 3600 - s;
+    const { now, index: i } = locate(parts, seconds() / 60);
+    const delta = e.shiftKey ? (index ? 3600 : -3600) : Math.round(((index ? parts[i].end : previousStart(parts, i)) - now) * 60);
     busy = true;
     try { await game.time.advance(delta); refresh(); }
     catch (error) { console.error(error); ui.notifications.error("Impossible de modifier le temps du monde."); }
@@ -170,7 +191,6 @@ ${game.user.isGM ? '<nav><button title="Phase précédente · Maj pour −1 h" a
 
   window.addEventListener("resize", place);
   Hooks.on("updateWorldTime", refresh);
-  applyStyle(game.settings.get(MODULE_ID, "style"));
+  applyParts();
   toggle(!!prefs.mini);
-  refresh();
 });
